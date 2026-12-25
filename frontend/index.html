@@ -23,7 +23,7 @@
       <span class="backend-chip" :class="backendOk === true ? 'on' : (backendOk === false ? 'off' : '')">
         <i class="chip-dot"></i>{{ backendLabel }}
       </span>
-      <button class="theme-btn" @click="toggleTheme" :title="theme === 'dark' ? '切换亮色主题' : '切换暗色主题'">
+      <button class="theme-btn" @click="toggleTheme" :title="theme === 'dark' ? '亮' : '暗'">
         {{ theme === 'dark' ? '☀️' : '🌙' }}
       </button>
     </div>
@@ -43,7 +43,7 @@
             <b>当电量降到 20%（或省电模式开启）时自动获取位置</b>，并给出 <b>最快路线</b>（C++ 算法）引导用户前往借用。
           </p>
           <div class="hero-btns">
-            <a class="btn primary lg" href="#/demo">🚀 立即体验在线演示</a>
+            <a class="btn primary lg" href="#/demo">开始体验吧</a>
             <button class="btn ghost lg" @click="jumpTo('quickstart')">📖 快速开始</button>
           </div>
           <div class="lang-badges">
@@ -550,7 +550,7 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 
 <noscript>
   <div style="padding:40px;text-align:center;font-family:sans-serif">
-    本页面需要启用 JavaScript（HTML + CSS + JS 前端技术栈）才能运行。
+    本页面需要启用 JavaScript即可能运行。
   </div>
 </noscript>
 
