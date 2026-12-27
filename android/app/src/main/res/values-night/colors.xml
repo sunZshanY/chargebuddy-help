@@ -1,0 +1,10 @@
+<resources>
+    <!-- Apple Music 风格配色：深色模式（纯黑底） -->
+    <color name="background">#000000</color>
+    <color name="surface">#1C1C1E</color>
+    <color name="primary">#30D158</color>
+    <color name="primary_dark">#1E9A49</color>
+    <color name="accent">#30D158</color>
+    <color name="on_primary">#000000</color>
+    <color name="tint">#14351F</color>
+</resources>

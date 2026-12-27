@@ -15,8 +15,10 @@ class StationAdapter(
 ) : RecyclerView.Adapter<StationAdapter.VH>() {
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
+        val number: TextView = view.findViewById(R.id.number)
         val name: TextView = view.findViewById(R.id.tvName)
         val meta: TextView = view.findViewById(R.id.tvMeta)
+        val distance: TextView = view.findViewById(R.id.tvDistance)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -26,13 +28,14 @@ class StationAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val s = items[position]
+        holder.number.text = (position + 1).toString()
         holder.name.text = s.name
-        val status = if (s.available > 0) "有货 ${s.available}/${s.total}" else "已借空"
-        holder.meta.text = String.format(
-            Locale.CHINA, "%.0f 米 · %s", s.distanceM, status
-        )
+        holder.meta.text = s.address.ifBlank { "查看详情" }
+        holder.distance.text = if (s.distanceM < 1000)
+            String.format(Locale.CHINA, "%.0f 米", s.distanceM)
+        else String.format(Locale.CHINA, "%.1f 公里", s.distanceM / 1000)
         holder.itemView.setOnClickListener { onClick(s) }
     }
 
-    override fun getItemCount(): Int = items.size
+    override fun getItemCount() = items.size
 }

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChargeBuddy · 附近充电宝地图</title>
+  <link rel="stylesheet" href="css/finder.css">
+  <link rel="icon" href="images/icon.svg">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7z" fill="currentColor" stroke="currentColor"/></symbol>
+  <symbol id="loc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="place" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="map" viewBox="0 0 24 24"><path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zm7-3v15m6-12v15"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5z"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 2.8q-1 .3-1 2M12 17v.1"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.5 9.5 0 0 1 10 3a9.5 9.5 0 1 0 11 11Z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="nav" viewBox="0 0 24 24"><path d="m2 11 20-9-9 20-2-9z"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+</svg>
+<div id="app" v-cloak>
+  <header><div class="bar">
+    <a class="logo" href="index.html" title="返回项目首页"><img src="images/icon.svg" alt="">ChargeBuddy</a>
+    <nav>
+      <a class="active" href="#/nearby" @click.prevent="showMap"><svg><use href="#map"/></svg>站点地图</a>
+      <button @click="openDialog('saved')" aria-label="我的收藏"><svg><use href="#save"/></svg><span>我的收藏</span></button>
+    </nav>
+    <button class="help" @click="openDialog('help')" aria-label="使用帮助"><svg><use href="#help"/></svg><span>使用帮助</span></button>
+    <button class="night" @click="toggleTheme" aria-label="切换明暗主题"><svg><use :href="theme==='light'?'#moon':'#sun'"/></svg></button>
+  </div></header>
+  <main :class="current?'results':'hero'">
+    <section class="panel">
+      <div class="intro" v-if="!current">
+        <h1>查找附近的充电宝</h1>
+        <p>选择搜索起点，查看周边 5 公里内的站点。</p>
+      </div>
+      <div class="search-area">
+        <form @submit.prevent="lookup" class="search">
+          <svg><use href="#search"/></svg>
+          <input type="search" ref="input" v-model="keyword" maxlength="80" autocomplete="off"
+            @input="error=''" placeholder="输入城市、地标或街道" aria-label="搜索地点">
+          <button class="primary" :disabled="!!busy">搜索</button>
+        </form>
+        <div class="locate">
+          <button @click="openDialog('location')" :disabled="!!busy"><svg><use href="#loc"/></svg>使用当前位置</button>
+          <span v-if="!current"><svg><use href="#lock"/></svg>仅在同意后定位一次</span>
+          <button v-else @click="home" :disabled="!!busy">重新查找</button>
+        </div>
+        <p class="status" :class="{error}" v-if="error || busy" role="status">{{ error || busy }}</p>
+      </div>
+      <template v-if="current">
+        <div class="scope">
+          <h2><svg><use href="#place"/></svg><span :title="origin">{{ origin }}</span></h2>
+          <select v-model.number="radius" aria-label="搜索半径">
+            <option v-for="n in [500,1000,3000,5000]" :value="n">{{ format(n) }}内</option>
+          </select>
+        </div>
+        <template v-if="!selected">
+          <div class="filters">
+            <label><svg><use href="#search"/></svg><input type="search" v-model="filter" aria-label="筛选站点" placeholder="筛选站点名称或地址"></label>
+            <div>共 {{ filtered.length }} 个站点<span>按直线距离排序 ↓</span></div>
+          </div>
+          <div class="list" ref="list">
+            <article v-for="s in filtered" :key="s.id" :class="{highlight:hover===s.id}"
+              @mouseenter="hover=s.id" @mouseleave="hover=null">
+              <button class="station" @click="goDetail(s)">
+                <b class="number">{{ s.id }}</b>
+                <span class="info"><strong>{{ s.name }}</strong><small>{{ format(s.distance_m) }} · {{ s.address || '地址待确认' }}</small></span>
+              </button>
+              <button class="bookmark" :class="{marked:isSaved(s)}" :aria-label="isSaved(s)?'取消收藏':'收藏站点'" @click="toggleSave(s)"><svg><use href="#save"/></svg></button>
+            </article>
+            <div v-if="!filtered.length" class="empty">
+              <p>{{ stations.length ? '没有符合条件的站点' : '附近暂未找到充电宝' }}</p>
+              <button v-if="filter || radius!==5000" @click="resetFilters">清除筛选</button>
+              <button v-else @click="$refs.input.focus()">换个地点搜索</button>
+            </div>
+          </div>
+        </template>
+        <section class="detail" v-else>
+          <button @click="showMap">← 返回站点列表</button>
+          <h2>{{ selected.name }}</h2><p>{{ selected.address || '暂无详细地址' }}</p>
+          <p>距{{ origin }}约 <b>{{ format(selected.distance_m) }}</b>（直线距离）</p>
+          <div class="actions">
+            <a class="primary" :href="walking(selected,true)" target="_blank" rel="noopener noreferrer"><svg><use href="#nav"/></svg>高德步行导航 ↗</a>
+            <a class="alt-nav" :href="walking(selected,true,'baidu')" target="_blank" rel="noopener noreferrer">百度步行导航 ↗</a>
+            <button @click="toggleSave(selected)" :class="{marked:isSaved(selected)}"><svg><use href="#save"/></svg>{{isSaved(selected)?'已收藏':'收藏'}}</button>
+          </div>
+        </section>
+        <div class="source">地点来自高德地图，库存和价格请到店确认。</div>
+      </template>
+    </section>
+    <img class="city" v-if="!current" alt="" src="images/project/city-1280.webp"
+      srcset="images/project/city-1280.webp 1280w, images/project/city-2560.webp 2560w"
+      sizes="(max-width: 600px) 155vw, (max-width: 1100px) 100vw, 1100px" width="2560" height="1060">
+    <section class="map" v-else ref="mapBox" aria-label="附近站点地图">
+      <div ref="mapEl" v-show="sdk" class="base"></div>
+      <template v-if="!sdk && layout">
+        <div class="viewport" @click.capture="blockDragClick" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="finishDrag"
+          @pointercancel="drag=null" @lostpointercapture="drag=null" :class="{moving:drag}">
+          <div class="base" :style="drag?{transform:'translate('+drag.x+'px,'+drag.y+'px)'}:{}">
+            <img v-if="!mapFailed" :key="layout.src" class="base" :src="layout.src" draggable="false" alt="高德地图" @error="mapFailed=true">
+            <span class="user-dot" :style="layout.style(current)" :title="origin"></span>
+            <button v-for="g in groups" :key="g.anchor.id" class="pin"
+              :class="{hover:g.rows.some(s=>hover===s.id),chosen:selected,cluster:g.rows.length>1}"
+              :style="layout.style(g.anchor)" :aria-label="g.rows.length>1?'查看这 '+g.rows.length+' 个站点':g.anchor.name"
+              :title="g.rows.map(s=>s.name).join(' · ')" @mouseenter="hover=g.anchor.id" @mouseleave="hover=null"
+              @click="openGroup(g)">{{g.rows.length>1?'×'+g.rows.length:g.anchor.id}}</button>
+          </div>
+        </div>
+        <div class="zoom"><button @click="zoomBy(1)" :disabled="layout.zoom>=17" aria-label="放大">+</button><button @click="resetView" aria-label="回到起点" title="回到起点"><svg><use href="#loc"/></svg></button><button @click="zoomBy(-1)" :disabled="layout.zoom<=10" aria-label="缩小">−</button></div>
+        <button v-if="mapFailed" class="retry" @click="mapFailed=false">方位示意图 · 重试底图</button>
+      </template>
+      <div class="legend"><i></i>搜索起点<i></i>充电宝站点</div>
+    </section>
+  </main>
+  <footer v-if="!current"><span>© ChargeBuddy 2.0</span><span><svg><use href="#map"/></svg>地点数据由高德地图提供</span></footer>
+  <dialog ref="dialog" @click.self="$refs.dialog.close()" aria-labelledby="dialog-title">
+    <section>
+      <button class="close" aria-label="关闭" @click="$refs.dialog.close()"><svg><use href="#close"/></svg></button>
+      <h2 id="dialog-title">{{titles[modal]}}</h2>
+      <template v-if="modal==='location'">
+        <p>网页将获取一次当前位置，发送至本站和高德地图，用于查找附近充电宝。你也可以手动搜索地点。</p>
+        <div class="actions"><button @click="$refs.dialog.close()">取消</button><button class="primary" @click="locate">同意并查找</button></div>
+      </template>
+      <template v-if="modal==='places'">
+        <button v-for="p in places" :key="p.name+p.lng+p.lat" class="choice" @click="nearby(p)">
+          <svg><use href="#place"/></svg><span class="info"><strong>{{p.name}}</strong><small>{{p.address}}</small></span><svg><use href="#arrow"/></svg>
+        </button>
+      </template>
+      <template v-if="modal==='group'">
+        <button v-for="s in groupRows" :key="s.id" class="choice" @click="goDetail(s)">
+          <b class="number">{{s.id}}</b><span class="info"><strong>{{s.name}}</strong><small>{{format(s.distance_m)}} · {{s.address}}</small></span><svg><use href="#arrow"/></svg>
+        </button>
+      </template>
+      <template v-if="modal==='help'">
+        <h3>如何查找充电宝？</h3><p>输入城市和地标，点击搜索并选择起点。也可以使用当前位置，按提示允许浏览器定位。</p>
+        <h3>定位失败怎么办？</h3><p>检查浏览器和系统位置权限，或直接输入地址。浏览器定位需要 HTTPS 或本机地址。</p>
+        <h3>如何去站点？</h3><p>点地图编号或列表中的站点，选择高德或百度步行导航。导航将使用本次搜索起点和站点地址。距离为直线距离，借还情况、价格及营业时间以门店为准。</p>
+      </template>
+      <template v-if="modal==='saved'">
+        <p>{{ saved.length?'收藏保存在当前浏览器中，点击站点可打开高德步行导航。':'还没有收藏。在站点列表里点击书签图标即可收藏。' }}</p>
+        <article v-for="s in saved" :key="keyOf(s)">
+          <a :href="walking(s)" target="_blank" rel="noopener noreferrer" class="choice"><svg><use href="#nav"/></svg><span class="info"><strong>{{s.name}} ↗</strong><small>{{s.address}}</small></span></a>
+          <button class="bookmark marked" @click="toggleSave(s)" aria-label="取消收藏"><svg><use href="#save"/></svg></button>
+        </article>
+      </template>
+    </section>
+  </dialog>
+  <div v-if="notice" class="toast" role="status">{{ notice }}</div>
+</div>
+<noscript>请启用 JavaScript 以使用地图搜索。</noscript>
+<script src="js/vendor/vue.global.prod.js"></script>
+<script src="js/api.js"></script>
+<script src="js/map.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

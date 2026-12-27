@@ -1,0 +1,5 @@
+# Android platform only. Set these before building the embedded map version.
+# AMap:  https://console.amap.com/dev/key/app (Android platform, package + SHA1)
+# Baidu: https://lbsyun.baidu.com/apiconsole/key/create (Android SDK, package + SHA1)
+amapAndroidKey=
+baiduAndroidKey=

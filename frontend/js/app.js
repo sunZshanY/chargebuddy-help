@@ -1,451 +1,266 @@
-/* app.js —— 充电宝救援 ChargeBuddy · 网页版主逻辑
- * 页面 = 首页(README 文档) + 演示(地图/低电量/路线) + 详情 + 下载
- * 技术 = HTML + CSS + JS（Vue3）+ Canvas 自绘地图，无任何三方地图 SDK */
-const { createApp, ref, reactive, computed, onMounted, nextTick, watch } = Vue;
-
-// 默认演示坐标：上海人民广场
-const DEFAULT_POS = { lat: 31.2304, lng: 121.4737 };
+const {createApp,ref,computed,onMounted,watch,nextTick} = Vue;
 
 createApp({
   setup() {
-    // ---------- 页面状态 ----------
-    const route = ref('home');                       // home | demo | detail | download
-    const theme = ref(localStorage.getItem('cb-theme') || 'light');
-
-    // ---------- 演示数据 ----------
-    const current = ref({ ...DEFAULT_POS });
-    const stations = ref([]);
-    const selected = ref(null);
-    const routeInfo = ref(null);
-    const routeMode = ref('time');                   // time(最快) | distance(最短)
-    const currentRoute = ref([]);
-    const battery = ref(88);
-    const batteryText = ref('电量充足');
-    const loading = ref(false);
-    const notice = ref('');
-    const noticeErr = ref(false);
-    const apkState = ref('checking');                // yes | no | checking
-    const backendOk = ref(null);
-    const backendLabel = ref('后端检测中…');
-    const statStations = ref('-');
-    const statEngine = ref('-');
-    const routeText = ref('');
-    const routeEngine = ref('-');
-    const modal = reactive({ show: false, title: '', body: '' });
-
-    const homeCanvas = ref(null);
-    const detailCanvas = ref(null);
-    let emergencyActive = false;
-    const firedLevels = new Set();
-    let drainTimer = null;
-
-    // ---------- 文档页交互状态 ----------
-    const searchQuery = ref('');
-    const filteredStations = computed(() => {
-      const q = searchQuery.value.trim().toLowerCase();
-      if (!q) return stations.value;
-      return stations.value.filter(s => (s.name || '').toLowerCase().includes(q));
+    const theme=ref('light'), modal=ref(''), dialog=ref(null), notice=ref('');
+    const titles={group:'选择站点',places:'选择搜索起点',location:'使用当前位置查找充电宝？',saved:'我的收藏',help:'使用帮助'};
+    const input=ref(null), keyword=ref(''), places=ref([]), busy=ref(''), error=ref('');
+    const current=ref(null), origin=ref(''), stations=ref([]), selected=ref(null);
+    const radius=ref(5000), filter=ref(''), hover=ref(null), list=ref(null);
+    const mapBox=ref(null), mapEl=ref(null), sdk=ref(false), mapFailed=ref(false);
+    const size=ref(null), delta=ref(0), saved=ref([]);
+    let map, sdkReady, observer, resizeTimer, toastTimer;
+    const filtered=computed(()=>{
+      const term=filter.value.trim().toLowerCase();
+      return stations.value.filter(s=>s.distance_m<=radius.value &&
+        (s.name+' '+s.address).toLowerCase().includes(term));
     });
-    const openSteps = reactive({ 1: true, 2: true, 3: false, 4: false, 5: false, 6: false });
-    const allStepsOpen = ref(false);
-    const showTop = ref(false);
+    const visible=computed(()=>selected.value?[selected.value]:filtered.value);
+    const focus=ref(null), groupRows=ref([]), drag=ref(null);
+    const layout=computed(()=>current.value && size.value ?
+      streetMap(current.value,visible.value,size.value,delta.value,focus.value):null);
+    const groups=computed(()=>layout.value ? groupStations(visible.value,layout.value):[]);
+    function openGroup(group) {
+      if(group.rows.length===1) return goDetail(group.anchor);
+      groupRows.value=group.rows;
+      openDialog('group');
+    }
+    function resetView() {
+      delta.value=0;
+      focus.value=null;
+      drag.value=null;
+    }
+    let suppressTap=false;
+    function blockDragClick(e) {
+      if (suppressTap && e.detail>0) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      suppressTap=false;
+    }
+    function startDrag(e) {
+      if(!e.isPrimary || e.button!==0) return;
+      suppressTap=false;
+      // Capture on the original pin to preserve a tap when the pointer has not moved.
+      e.target.setPointerCapture(e.pointerId);
+      drag.value={id:e.pointerId,startX:e.clientX,startY:e.clientY,x:0,y:0};
+    }
+    function moveDrag(e) {
+      const d=drag.value;
+      if (!d || d.id!==e.pointerId) return;
+      d.x=e.clientX-d.startX;
+      d.y=e.clientY-d.startY;
+    }
+    function finishDrag(e) {
+      const d=drag.value;
+      if (!d || d.id!==e.pointerId) return;
+      suppressTap=Math.hypot(d.x,d.y)>5;
+      if (suppressTap) focus.value=layout.value.shifted(d.x/size.value.scale,d.y/size.value.scale);
+      drag.value=null;
+    }
+    const format=m=>m<1000?Math.round(m)+' 米':Number((m/1000).toFixed(1))+' 公里';
+    // A saved station may be opened on a later visit, without a search origin.
+    function walking(s, fromSearch = false, provider = 'amap') {
+      const from = fromSearch && current.value;
+      if (provider === 'baidu') {
+        const point=(p,name)=>'latlng:'+p.lat+','+p.lng+'|name:'+name;
+        const query=new URLSearchParams({
+          destination:point(s,s.name), mode:'walking', coord_type:'gcj02', output:'html', src:'ChargeBuddy'
+        });
+        if (from) query.set('origin',point(from,origin.value));
+        return 'https://api.map.baidu.com/direction?'+query;
+      }
+      const start=from?'from='+from.lng+','+from.lat+','+encodeURIComponent(origin.value)+'&':'';
+      return 'https://uri.amap.com/navigation?'+start+'to='+s.lng+','+s.lat+','+
+        encodeURIComponent(s.name)+'&mode=walk&coordinate=gaode&src=ChargeBuddy';
+    }
 
-    // ---------- 主题（亮/暗） ----------
-    function applyTheme() { document.documentElement.dataset.theme = theme.value; }
     function toggleTheme() {
-      theme.value = theme.value === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('cb-theme', theme.value);
-      applyTheme();
-      // 画布文字颜色随主题变化，需要重绘
-      nextTick(() => {
-        if (route.value === 'demo') drawHome();
-        else if (route.value === 'detail') drawDetail();
+      theme.value=theme.value==='light'?'dark':'light';
+      document.documentElement.dataset.theme=theme.value;
+      try { localStorage.setItem('cb-theme',theme.value); } catch {}
+    }
+
+    function openDialog(name) {
+      modal.value=name;
+      nextTick(()=>{
+        dialog.value.showModal();
+        dialog.value.scrollTop=0;
       });
     }
 
-    // ---------- 文档页辅助 ----------
-    function copyCode(evt) {
-      const btn = evt.currentTarget;
-      const wrap = btn.closest('.code-block');
-      const code = wrap ? wrap.querySelector('code') : null;
-      if (!code) return;
-      const text = code.innerText;
-      const done = () => {
-        btn.textContent = '✓ 已复制';
-        btn.classList.add('copied');
-        setTimeout(() => { btn.textContent = '复制'; btn.classList.remove('copied'); }, 1500);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-      } else {
-        fallbackCopy(text, done);
-      }
-    }
-
-    function fallbackCopy(text, done) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); done(); } catch (e) { /* 忽略 */ }
-      document.body.removeChild(ta);
-    }
-
-    function jumpTo(id) {
-      if (route.value !== 'home') location.hash = '#/';
-      nextTick(() => {
-        const el = document.getElementById(id);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-
-    function goHome() {
-      if (route.value === 'home') window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    // ---------- 折叠步骤 ----------
-    function toggleStep(n) { openSteps[n] = !openSteps[n]; }
-    function toggleAllSteps() {
-      allStepsOpen.value = !allStepsOpen.value;
-      for (let i = 1; i <= 6; i++) openSteps[i] = allStepsOpen.value;
-    }
-
-    // ---------- 回到顶部 ----------
-    let scrollRaf = false;
-    function onScroll() {
-      if (scrollRaf) return;
-      scrollRaf = true;
-      requestAnimationFrame(() => {
-        showTop.value = window.scrollY > 600;
-        scrollRaf = false;
-      });
-    }
-    function goTop() { window.scrollTo({ top: 0, behavior: 'smooth' }); }
-
-    // ---------- 代码高亮（轻量：注释/字符串/数字/关键词） ----------
-    function escHtml(s) {
-      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-    function highlightLine(line) {
-      const re = /(#.*$|\/\/.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<![\w.])(\d+(?:\.\d+)?)(?![\w.])|\b(cd|pip|install|python|uvicorn|char|void|int|return)\b/g;
-      let html = '', last = 0, m;
-      while ((m = re.exec(line))) {
-        html += escHtml(line.slice(last, m.index));
-        if (m[1]) html += '<span class="hl-c">' + escHtml(m[1]) + '</span>';
-        else if (m[2]) html += '<span class="hl-s">' + escHtml(m[2]) + '</span>';
-        else if (m[3]) html += '<span class="hl-n">' + escHtml(m[3]) + '</span>';
-        else if (m[4]) html += '<span class="hl-k">' + escHtml(m[4]) + '</span>';
-        last = m.index + m[0].length;
-      }
-      return html + escHtml(line.slice(last));
-    }
-    function highlightCode() {
-      document.querySelectorAll('.code-block code').forEach(c => {
-        if (c.dataset.hl) return;
-        c.innerHTML = c.textContent.split('\n').map(highlightLine).join('\n');
-        c.dataset.hl = '1';
-      });
-    }
-
-    // ---------- 电量 ----------
-    function updateBatteryText() {
-      const v = battery.value;
-      batteryText.value = v > 50 ? '电量充足' : v > 20 ? '电量健康' : v > 5 ? '电量偏低' : '电量告急！';
-    }
-
-    function flash(text, isErr = false) {
-      notice.value = text;
-      noticeErr.value = isErr;
-    }
-
-    // ---------- 定位 ----------
-    function locate() {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          pos => {
-            current.value = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-            flash('已定位：' + current.value.lat.toFixed(4) + ', ' + current.value.lng.toFixed(4));
-            refresh();
-          },
-          () => { flash('定位被拒绝，使用演示坐标（上海人民广场）', true); refresh(); },
-          { timeout: 5000 }
-        );
-      } else {
-        refresh();
-      }
-    }
-
-    // ---------- 数据刷新 ----------
-    async function refresh() {
-      loading.value = true;
+    const keyOf=s=>[s.name,s.lng,s.lat].join('|');
+    const isSaved=s=>saved.value.some(entry=>keyOf(entry)===keyOf(s));
+    function toggleSave(station) {
+      const {name,address,lng,lat}=station;
+      const remove=isSaved(station);
+      saved.value=remove?saved.value.filter(s=>keyOf(s)!==keyOf(station)):[{name,address,lng,lat},...saved.value];
       try {
-        stations.value = await API.stations(current.value.lat, current.value.lng);
-        flash('已加载 ' + stations.value.length + ' 个充电宝站点');
-        await nextTick();
-        drawHome();
-      } catch (e) {
-        flash(e.message, true);
-      } finally {
-        loading.value = false;
-      }
+        localStorage.setItem('cb-saved',JSON.stringify(saved.value));
+        notice.value=remove?'已取消收藏':'已加入我的收藏';
+      } catch { notice.value='当前浏览器无法保存收藏，关闭网页后将失效'; }
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(()=>notice.value='',1800);
     }
 
-    // ---------- 低电量自动定位（20%/10%/5% 或省电模式） ----------
-    async function simulateLowBattery(level = 20) {
-      if (emergencyActive) return;
-      emergencyActive = true;
-      battery.value = level;
-      updateBatteryText();
-      flash('电量仅剩 ' + level + '%！正在自动获取位置并寻找最近可借充电宝…');
-      loading.value = true;
+    async function lookup() {
+      if (busy.value) return;
+      const term=keyword.value.trim();
+      if (!term) {
+        error.value='请输入城市和地标，或选择使用当前位置。';
+        input.value.focus();
+        return;
+      }
+      input.value.blur();
+      error.value='';
+      busy.value='正在搜索地点…';
       try {
-        const resp = await API.emergency(current.value.lat, current.value.lng);
-        stations.value = [resp.station];
-        currentRoute.value = resp.route.pathCoords;
-        selected.value = resp.station;
-        routeInfo.value = resp.route;
-        flash(resp.hint);
-        // 页面内弹窗（替代 alert）
-        modal.show = true;
-        modal.title = '低电量自动定位成功';
-        modal.body =
-          '电量即将耗尽（' + level + '%）！\n\n' +
-          '最近可借充电宝：' + resp.station.name + '\n' +
-          '可用 ' + resp.station.available + ' 个 · 步行约 ' + Math.round(resp.station.distance_m) + ' 米\n\n' +
-          resp.hint;
-        await nextTick();
-        drawHome(true);                      // 路线生长动画
-      } catch (e) {
-        flash('低电量兜底失败：' + e.message, true);
-      } finally {
-        loading.value = false;
-        emergencyActive = false;
+        places.value=(await API.places(term)).places;
+        if (places.value.length) openDialog('places');
+        else error.value='没有找到该地点，请补充城市或地标名称。';
+      } catch { error.value='地点搜索暂不可用，请检查网络后重试。'; }
+      finally { busy.value=''; }
+    }
+
+    async function locate() {
+      dialog.value.close();
+      if (busy.value) return;
+      error.value='';
+      if (!window.isSecureContext || !navigator.geolocation) {
+        error.value='请用 HTTPS 或本机地址打开以使用定位，也可直接输入地点。';
+        return;
       }
-    }
-
-    // ---------- 详情 / 路线 ----------
-    function goDetail(s) {
-      selected.value = s;
-      location.hash = '#/detail/' + s.id;
-    }
-
-    function closeModal() { modal.show = false; }
-
-    function goModalDetail() {
-      modal.show = false;
-      if (selected.value) goDetail(selected.value);
-    }
-
-    async function loadRoute(mode) {
-      const s = selected.value;
-      if (!s) return;
-      if (mode) routeMode.value = mode;
-      const label = routeMode.value === 'time' ? '最快' : '最短';
-      flash('正在计算' + label + '路线（C++ 算法）…');
+      const position = accurate => new Promise((resolve,reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy:accurate, timeout:accurate ? 10000 : 6000, maximumAge:accurate ? 0 : 30000
+        }));
+      busy.value='正在获取当前位置…';
       try {
-        routeInfo.value = await API.route(current.value.lat, current.value.lng, s.id, routeMode.value);
-        currentRoute.value = routeInfo.value.pathCoords || [];
-        flash('已生成到「' + s.name + '」的' + label + '路线');
-      } catch (e) {
-        routeInfo.value = null;
-        flash(e.message, true);
+        let pos;
+        try {
+          pos=await position(true);
+        } catch (reason) {
+          if (reason.code!==2 && reason.code!==3) throw reason;
+          busy.value='正在尝试网络定位…';
+          pos=await position(false);
+        }
+        const {latitude:lat,longitude:lng,accuracy}=pos.coords;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || (!lat && !lng) || accuracy>5000) {
+          error.value='位置精度不足，请开启精确定位，或输入附近地标。';
+          return;
+        }
+        await loadStations({lat,lng,gps:true,name:accuracy>200?'大致位置':'我的位置'});
+      } catch (reason) {
+        error.value=reason.code===1?'定位未获授权，请检查浏览器和系统权限，或手动输入地点。':
+          '未获取到位置，请检查定位信号，或输入附近地标。';
       }
-      await nextTick();
-      drawDetail(true);                      // 路线生长动画
+      finally { busy.value=''; }
     }
 
-    // ---------- 借用 / 归还 ----------
-    async function rent() {
-      const s = selected.value;
-      if (!s || s.available <= 0) return;
+    async function nearby(place) {
+      dialog.value.close();
+      if (busy.value) return;
+      try { await loadStations(place); }
+      finally { busy.value=''; }
+    }
+
+    async function loadStations(place) {
+      error.value='';
+      busy.value='正在查找周边充电宝…';
       try {
-        await API.rent(s.id);
-        s.available--;
-        battery.value = 100;                 // 借用成功，开始充电
-        firedLevels.clear();
-        updateBatteryText();
-        flash('借用成功！正在充电，电量已恢复为 ' + battery.value + '%');
-      } catch (e) {
-        flash('借用失败：' + e.message, true);
-      }
+        const data=await API.nearby(place);
+        const rows=data.places.filter(s=>s.distance_m<=5000)
+          .map((s,i)=>({...s,id:String(i+1)}));
+        resetFilters();
+        showMap();
+        origin.value=place.name;
+        keyword.value=place.gps?'':place.name;
+        current.value=data.center;
+        stations.value=rows;
+        mapFailed.value=false;
+        // Street maps work without a JS key. Only load the optional SDK once.
+        sdkReady ||= API.health().then(c=>loadAMap(c.js_key)).catch(()=>false);
+        sdkReady.then(ok=>{ if (current.value) sdk.value=ok; });
+      } catch { error.value='附近站点搜索暂不可用，请稍后重试。'; }
     }
 
-    async function rentBack() {
-      const s = selected.value;
-      if (!s) return;
-      try {
-        const r = await API.returnBank(s.id);
-        s.available = r.available;
-        flash('归还成功！该点位现有 ' + s.available + ' 个可借充电宝');
-      } catch (e) {
-        flash('归还失败：' + e.message, true);
-      }
+    function zoomBy(step) {
+      const level=layout.value.zoom+step;
+      if (level>=10 && level<=17) delta.value+=step;
     }
-
-    // ---------- 地图绘制 ----------
-    function drawHome(animate = false) {
-      if (homeCanvas.value) {
-        MapPainter.draw(homeCanvas.value, {
-          user: current.value,
-          stations: stations.value,
-          route: currentRoute.value,
-          animate
-        });
-      }
+    function resetFilters() {
+      radius.value=5000;
+      filter.value='';
     }
-
-    function drawDetail(animate = false) {
-      if (detailCanvas.value && selected.value) {
-        MapPainter.draw(detailCanvas.value, {
-          user: current.value,
-          stations: stations.value.length ? stations.value : [selected.value],
-          route: routeInfo.value ? (routeInfo.value.pathCoords || []) : [],
-          animate
-        });
-      }
+    function showMap() {
+      selected.value=null;
+      hover.value=null;
+      resetView();
+      if (location.hash!=='#/nearby') history.replaceState(null,'','#/nearby');
+      window.scrollTo(0,0);
     }
-
-    // ---------- 地图交互（点击站点进入详情 / 悬停光标） ----------
-    function canvasClick(e, canvas) {
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const id = MapPainter.hitTest(canvas, e.clientX - rect.left, e.clientY - rect.top);
-      if (id == null) return;
-      if (selected.value && selected.value.id === id) { loadRoute(); return; }
-      const s = stations.value.find(x => x.id === id);
-      if (s) goDetail(s);
+    function goDetail(s) { dialog.value.close(); location.hash='#/detail/'+s.id; }
+    function home() {
+      if (busy.value) return;
+      showMap();
+      current.value=null;
+      keyword.value=error.value='';
+      stations.value=[];
+      resetFilters();
+      map?.map.destroy();
+      map=null;
+      sdk.value=false;
+      size.value=null;
     }
-    function canvasMove(e, canvas) {
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const hit = MapPainter.hitTest(canvas, e.clientX - rect.left, e.clientY - rect.top);
-      canvas.style.cursor = hit != null ? 'pointer' : 'default';
-    }
-    const onHomeClick = e => canvasClick(e, homeCanvas.value);
-    const onHomeMove = e => canvasMove(e, homeCanvas.value);
-    const onDetailClick = e => canvasClick(e, detailCanvas.value);
-    const onDetailMove = e => canvasMove(e, detailCanvas.value);
-
-    // ---------- 窗口自适应重绘 ----------
-    let resizeTimer = null;
-    function onResize() {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        if (route.value === 'demo') drawHome();
-        else if (route.value === 'detail') drawDetail();
-      }, 200);
-    }
-
-    // ---------- 下载页 ----------
-    async function checkApk() {
-      try {
-        const res = await fetch('downloads/app-debug.apk', { method: 'HEAD' });
-        apkState.value = res.ok ? 'yes' : 'no';
-      } catch {
-        apkState.value = 'no';
-      }
-    }
-
-    // ---------- Hash 路由 ----------
     function onHash() {
-      const h = location.hash || '#/';
-      if (h.startsWith('#/detail')) {
-        route.value = 'detail';
-        const id = parseInt(h.split('/')[2] || '', 10);
-        if (id) {
-          const s = stations.value.find(x => x.id === id) ||
-            (selected.value && selected.value.id === id ? selected.value : null);
-          if (s) { selected.value = s; loadRoute(); }
-        } else if (selected.value) {
-          loadRoute();
-        }
-      } else if (h.startsWith('#/download')) {
-        route.value = 'download';
-        checkApk();
-      } else if (h.startsWith('#/demo')) {
-        route.value = 'demo';
-        if (stations.value.length < 2) refresh();
-        else nextTick(drawHome);
-      } else {
-        route.value = 'home';
-        window.scrollTo({ top: 0 });
-      }
+      const [,page,id]=location.hash.split('/');
+      if (page==='download') { location.replace('downloads/index.html'); return; }
+      if (page==='docs') openDialog('help');
+      selected.value=page==='detail'?filtered.value.find(s=>s.id===id) || null:null;
+      hover.value=null;
+      resetView();
+      window.scrollTo(0,0);
     }
-
-    // ---------- 电量自动下降（下穿 20%/10%/5% 时自动触发兜底） ----------
-    function startBatteryDrain() {
-      drainTimer = setInterval(() => {
-        const before = battery.value;
-        if (battery.value > 1) {
-          battery.value--;
-          updateBatteryText();
-        }
-        [20, 10, 5].forEach(t => {
-          if (battery.value <= t && before > t && !firedLevels.has(t) &&
-              (route.value === 'demo' || route.value === 'detail')) {
-            firedLevels.add(t);
-            simulateLowBattery(t);
-          }
-        });
-      }, 6000);
-    }
-
-    // ---------- 路线文案（随引擎/模式变化） ----------
-    watch([routeInfo, routeMode], () => {
-      const r = routeInfo.value;
-      if (!r) { routeText.value = ''; routeEngine.value = '-'; return; }
-      const v = r.total_weight || 0;
-      routeText.value = routeMode.value === 'distance'
-        ? '最短路线：约 ' + Math.round(v) + ' 米'
-        : (v >= 60
-          ? '最快路线：预计步行 ' + Math.round(v / 60) + ' 分钟（' + v.toFixed(0) + ' 秒）'
-          : '最快路线：预计步行 ' + v.toFixed(0) + ' 秒');
-      routeEngine.value = r.engine === 'cpp'
-        ? 'C++ A*'
-        : (r.engine === 'python' ? 'Python Dijkstra 兜底' : '-');
+    watch([radius,filter],()=>{
+      if (selected.value && !filtered.value.includes(selected.value)) showMap();
+      resetView();
+      if (list.value) list.value.scrollTop=0;
     });
-
-    // ---------- 启动 ----------
-    onMounted(() => {
-      applyTheme();
-      window.addEventListener('hashchange', onHash);
-      window.addEventListener('scroll', onScroll, { passive: true });
-      window.addEventListener('resize', onResize);
-      updateBatteryText();
-      startBatteryDrain();
-      highlightCode();
-      // 后端连通性检测（同时驱动首页统计）
-      API.health()
-        .then(h => {
-          backendOk.value = true;
-          statEngine.value = h.route_engine === 'cpp' ? 'C++ 引擎' : 'Python 兜底';
-          statStations.value = h.stations != null ? h.stations : '-';
-          backendLabel.value = '后端已连接 · ' + statEngine.value;
-        })
-        .catch(() => {
-          backendOk.value = false;
-          backendLabel.value = '后端未连接';
-        });
+    watch(mapBox,el=>{
+      observer?.disconnect();
+      clearTimeout(resizeTimer);
+      if(!el) return;
+      observer=new ResizeObserver(([entry])=>{
+        const {width,height}=entry.contentRect;
+        if(width<100 || height<100)return;
+        clearTimeout(resizeTimer);
+        const scale=Math.min(1,1024/width,1024/height);
+        resizeTimer=setTimeout(()=>{
+          size.value={scale:1/scale,width:Math.round(width*scale),height:Math.round(height*scale)};
+        },100);
+      });
+      observer.observe(el);
+    });
+    watch([sdk,visible,current],()=>{
+      if(!current.value || !sdk.value)return;
+      try{
+        map ||= new LiveMap(mapEl.value,goDetail);
+        map.draw(current.value,visible.value,selected.value);
+      }catch{ sdk.value=false; }
+    },{flush:'post'});
+    onMounted(()=>{
+      try {
+        if(localStorage.getItem('cb-theme')==='dark') theme.value='dark';
+        const entries=JSON.parse(localStorage.getItem('cb-saved')||'[]');
+        if(Array.isArray(entries)) saved.value=entries.filter(s=>s?.name&&Number.isFinite(s.lat)&&Number.isFinite(s.lng));
+      } catch {}
+      document.documentElement.dataset.theme=theme.value;
+      window.addEventListener('hashchange',onHash);
       onHash();
     });
-
-    return {
-      // 页面
-      route, theme, toggleTheme, goHome, jumpTo, copyCode,
-      // 文档交互
-      searchQuery, filteredStations, openSteps, allStepsOpen, toggleStep, toggleAllSteps,
-      showTop, goTop,
-      // 演示
-      current, stations, selected, routeMode, routeInfo, routeText, routeEngine,
-      battery, batteryText, loading, notice, noticeErr, modal,
-      homeCanvas, detailCanvas,
-      locate, refresh, simulateLowBattery, goDetail, loadRoute, rent, rentBack,
-      closeModal, goModalDetail,
-      onHomeClick, onHomeMove, onDetailClick, onDetailMove,
-      // 下载 / 后端状态
-      apkState, backendOk, backendLabel, statStations, statEngine
-    };
+    return {theme,toggleTheme,openDialog,dialog,modal,titles,notice,input,keyword,error,busy,
+      saved,toggleSave,isSaved,keyOf,places,lookup,nearby,locate,origin,current,radius,filter,
+      stations,filtered,visible,selected,hover,list,format,walking,goDetail,home,showMap,resetFilters,
+      sdk,mapEl,mapBox,layout,mapFailed,zoomBy,groups,groupRows,openGroup,resetView,drag,startDrag,moveDrag,finishDrag,blockDragClick};
   }
 }).mount('#app');

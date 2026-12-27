@@ -1,52 +1,50 @@
 package com.powerbank.finder.map
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import com.powerbank.finder.R
+import com.powerbank.finder.model.Station
 
-/**
- * 打开手机地图 App 步行导航：
- *   amap  -> amapuri:// 协议
- *   baidu -> baidumap:// 协议
- * 地图 App 未安装（ActivityNotFoundException）时回退系统 geo: URI。
- */
 object MapNavigator {
-
-    fun openWalkingNavigation(context: Context, provider: String, lat: Double, lng: Double, name: String) {
-        val fallback = { openGeo(context, lat, lng, name) }
-        when (provider) {
-            MapConfig.PROVIDER_AMAP -> startOr(
-                context,
-                "amapuri://navi?sourceApplication=chargebuddy&lat=" + lat + "&lon=" + lng + "&dev=1&style=2",
-                fallback
-            )
-            MapConfig.PROVIDER_BAIDU -> startOr(
-                context,
-                "baidumap://map/direction?destination=" + lat + "," + lng + "&mode=walking&src=chargebuddy",
-                fallback
-            )
-            else -> fallback()
+    private fun open(context: Context, pkg: String, scheme: String, web: String) {
+        val native = Intent(Intent.ACTION_VIEW, Uri.parse(scheme)).setPackage(pkg)
+        if (runCatching { context.startActivity(native) }.isSuccess) return
+        val browser = Intent(Intent.ACTION_VIEW, Uri.parse(web))
+        if (runCatching { context.startActivity(browser) }.isFailure) {
+            Toast.makeText(context, R.string.navigation_not_found, Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun startOr(context: Context, uri: String, fallback: () -> Unit) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-        } catch (_: ActivityNotFoundException) {
-            fallback()
-        }
+    fun search(context: Context, lat: Double, lng: Double, gcj: Boolean = false) {
+        val keyword = Uri.encode("充电宝")
+        open(context, "com.autonavi.minimap",
+            "androidamap://arroundpoi?sourceApplication=ChargeBuddy&keywords=$keyword" +
+                "&lat=$lat&lon=$lng&dev=${if (gcj) 0 else 1}&radius=5000",
+            "https://uri.amap.com/search?keyword=$keyword&center=$lng,$lat&radius=5000&coordinate=${if (gcj) "gaode" else "wgs84"}&src=ChargeBuddy")
     }
 
-    /** 系统 geo: URI 兜底（URI 用 Uri.parse 构造，名称参数 URL 编码） */
-    private fun openGeo(context: Context, lat: Double, lng: Double, name: String) {
-        val uri = Uri.parse("geo:" + lat + "," + lng + "?q=" + Uri.encode(name))
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, R.string.navigation_not_found, Toast.LENGTH_SHORT).show()
-        }
+    // Both the selected search origin and station are in GCJ-02.
+    data class Origin(val lat: Double, val lng: Double, val name: String)
+
+    fun walk(context: Context, from: Origin, s: Station) {
+        val start = Uri.encode(from.name)
+        val end = Uri.encode(s.name)
+        open(context, "com.autonavi.minimap",
+            "androidamap://route?sourceApplication=ChargeBuddy&slat=${from.lat}&slon=${from.lng}" +
+                "&sname=$start&dlat=${s.lat}&dlon=${s.lng}&dname=$end&dev=0&t=2",
+            "https://uri.amap.com/navigation?from=${from.lng},${from.lat},$start" +
+                "&to=${s.lng},${s.lat},$end&mode=walk&coordinate=gaode&src=ChargeBuddy")
+    }
+
+    fun walkBaidu(context: Context, from: Origin, s: Station) {
+        fun point(lat: Double, lng: Double, name: String) =
+            Uri.encode("latlng:$lat,$lng|name:$name")
+        val query = "origin=${point(from.lat, from.lng, from.name)}" +
+            "&destination=${point(s.lat, s.lng, s.name)}&mode=walking&coord_type=gcj02&src=ChargeBuddy"
+        open(context, "com.baidu.BaiduMap",
+            "bdapp://map/direction?$query",
+            "https://api.map.baidu.com/direction?$query&output=html")
     }
 }

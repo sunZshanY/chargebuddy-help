@@ -57,6 +57,36 @@ class AMapProvider:
     def __init__(self, key: str) -> None:
         self.key = key
 
+    def search_places(self, keywords: str) -> list[dict]:
+        """Return possible search origins in AMap coordinates."""
+        response = requests.get(
+            "https://restapi.amap.com/v3/place/text",
+            params={"key": self.key, "keywords": keywords, "offset": 8,
+                    "page": 1, "extensions": "base"},
+            timeout=8, allow_redirects=False,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data.get("status") != "1":
+            raise ValueError("高德地点搜索失败")
+        results = []
+        seen = set()
+        for poi in data.get("pois") or []:
+            try:
+                lng, lat = map(float, poi["location"].split(","))
+                name = poi["name"].strip()
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+            if not name or not (-85 <= lat <= 85 and -180 <= lng <= 180):
+                continue
+            if (lat, lng, name) in seen:
+                continue
+            seen.add((lat, lng, name))
+            parts = [poi.get(k) for k in ("cityname", "adname", "address")]
+            address = " ".join(p for p in parts if isinstance(p, str) and p)
+            results.append({"name": name, "address": address, "lng": lng, "lat": lat})
+        return results
+
     def search_charging_stations(self, lat: float, lng: float,
                                  radius: int) -> list[dict]:
         url = "https://restapi.amap.com/v3/place/around"
@@ -65,25 +95,41 @@ class AMapProvider:
             "location": f"{lng},{lat}",
             "keywords": "充电宝",
             "radius": radius,
-            "types": "010100|160300",  # 购物服务 | 生活服务
+            "sortrule": "distance",
             "offset": 25,
             "page": 1,
             "extensions": "all",
         }
         resp = requests.get(url, params=params, timeout=10)
         resp.raise_for_status()
-        pois = resp.json().get("pois", [])
-        return [self._map(p) for p in pois]
+        data = resp.json()
+        if data.get("status") != "1":
+            raise ValueError("高德地点搜索失败")
+        results = []
+        for poi in data.get("pois") or []:
+            try:
+                lng, lat = map(float, poi["location"].split(","))
+                name = poi["name"].strip()
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+            if name and -90 <= lat <= 90 and -180 <= lng <= 180:
+                address = poi.get("address")
+                results.append({"name": name, "lng": lng, "lat": lat,
+                                "address": address if isinstance(address, str) else ""})
+        return results
 
-    @staticmethod
-    def _map(p: dict) -> dict:
-        loc = p.get("location", "0,0").split(",")
-        return {
-            "name": p.get("name", "充电宝柜机"),
-            "lng": float(loc[0]), "lat": float(loc[1]),
-            "address": p.get("address", ""),
-        }
-
+    def gps_to_amap(self, lat: float, lng: float) -> tuple[float, float]:
+        resp = requests.get("https://restapi.amap.com/v3/assistant/coordinate/convert",
+                            params={"key": self.key, "locations": f"{lng:.6f},{lat:.6f}",
+                                    "coordsys": "gps"}, timeout=5)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("status") != "1":
+            raise ValueError("坐标转换失败")
+        x, y = map(float, data["locations"].split(","))
+        if not (-90 <= y <= 90 and -180 <= x <= 180):
+            raise ValueError("坐标无效")
+        return y, x
 
 class BaiduMapProvider:
     """百度地图 POI 搜索（关键词：充电宝）。"""

@@ -20,24 +20,88 @@ import os
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse, Response
+from pathlib import Path
+from dotenv import load_dotenv
+import requests
+from requests import RequestException
+from scraper import AMapProvider, haversine_m
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from stations_data import STATIONS, build_route_graph, nearest_stations
 
+load_dotenv(Path(__file__).with_name(".env"), interpolate=False)
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("powerbank")
 
-app = FastAPI(title="充电宝定位与借用服务", version="0.1.0")
+app = FastAPI(title="充电宝定位与借用服务", version="2.0")
 
-# 允许浏览器前端跨域调用（网页版/文件方式打开都可用）
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/app/")
+
+
+class PlaceSearch(BaseModel):
+    keywords: str
+
+
+@app.post("/api/amap/places")
+def amap_places(search: PlaceSearch):
+    keywords = search.keywords.strip()
+    if not 1 <= len(keywords) <= 80:
+        raise HTTPException(422, "请输入 1 至 80 个字符")
+    key = os.getenv("AMAP_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "地点搜索暂不可用")
+    try:
+        return {"places": AMapProvider(key).search_places(keywords)}
+    except (RequestException, ValueError, KeyError, AttributeError, TypeError):
+        raise HTTPException(502, "高德地点搜索暂不可用") from None
+
+
+# 此接口只返回位置和距离，避免把第三方 POI 序号当作演示库存 ID。
+@app.get("/api/amap/nearby")
+def amap_nearby(lat: float = Query(..., ge=-90, le=90),
+                lng: float = Query(..., ge=-180, le=180), gps: bool = False):
+    key = os.getenv("AMAP_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "未配置高德 Web 服务 Key")
+    provider = AMapProvider(key)
+    try:
+        if gps:
+            lat, lng = provider.gps_to_amap(lat, lng)
+        places = provider.search_charging_stations(lat, lng, 5000)
+    except (RequestException, ValueError, KeyError, AttributeError, TypeError):
+        raise HTTPException(502, "高德地点搜索暂不可用") from None
+    for place in places:
+        place["distance_m"] = round(haversine_m(lat, lng, place["lat"], place["lng"]))
+    return {"center": {"lat": lat, "lng": lng},
+            "places": sorted(places, key=lambda p: p["distance_m"])}
+
+
+@app.get("/api/amap/map")
+def static_map(lat: float = Query(..., ge=-85, le=85),
+               lng: float = Query(..., ge=-180, le=180),
+               zoom: int = Query(..., ge=10, le=17),
+               width: int = Query(..., ge=100, le=1024),
+               height: int = Query(..., ge=100, le=1024)):
+    key = os.getenv("AMAP_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "未配置高德地图")
+    params = {"location": f"{lng:.6f},{lat:.6f}", "zoom": zoom,
+              "size": f"{width}*{height}", "key": key}
+    try:
+        result = requests.get("https://restapi.amap.com/v3/staticmap",
+                              params=params, timeout=8, allow_redirects=False)
+        if result.status_code == 200 and result.content.startswith(b"\x89PNG\r\n\x1a\n"):
+            return Response(result.content, media_type="image/png",
+                            headers={"Cache-Control": "private, max-age=300"})
+    except RequestException:
+        pass
+    raise HTTPException(502, "高德底图暂不可用")
+
 
 # 托管 Vue3 网页版前端：启动后访问 http://localhost:8000/app/
 _frontend = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
@@ -128,6 +192,10 @@ def _route_with_coords(graph: dict, result: dict) -> dict:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
+        "version": app.version,
+        "amap": bool(os.getenv("AMAP_KEY", "").strip()),
+        "js_key": os.getenv("AMAP_JS_KEY", "").strip(),
+
         "route_engine": "cpp" if _bridge is not None else "python",
         "stations": len(STATIONS),
         "inventory": _inventory,
@@ -199,7 +267,7 @@ def return_bank(body: RentBody) -> dict:
 def emergency(lat: float = Query(...), lng: float = Query(...)) -> dict:
     """低电量自动定位后调用：最近有货站点 + 最快路线。"""
     items = nearest_stations(lat, lng, STATIONS)
-    avail = [s for s in items if _inventory.get(s["id"], 0) > 0]
+    avail = [s for s in items if s["distance_m"] <= 5000 and _inventory.get(s["id"], 0) > 0]
     if not avail:
         raise HTTPException(status_code=404, detail="附近暂无可借充电宝")
     best = avail[0]

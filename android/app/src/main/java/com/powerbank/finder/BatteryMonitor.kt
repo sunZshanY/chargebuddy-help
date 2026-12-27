@@ -15,7 +15,7 @@ import android.os.PowerManager
  */
 class BatteryMonitor(private val context: Context) {
 
-    /** 电量下穿 20%/10%/5% 或进入省电模式时回调（自动定位 + 找最近充电宝） */
+    /** 电量下穿 20%/10%/5% 或进入省电模式时回调（询问是否定位并寻找充电宝） */
     var onLowBattery: ((level: Int) -> Unit)? = null
     /** 每次电量变化回调，用于刷新 UI */
     var onBatteryChanged: ((level: Int, charging: Boolean) -> Unit)? = null
@@ -33,9 +33,7 @@ class BatteryMonitor(private val context: Context) {
                 lastLevel = level
                 return
             }
-            for (t in thresholds) {
-                if (level <= t && lastLevel > t) onLowBattery?.invoke(t)
-            }
+            if (thresholds.any { level <= it && lastLevel > it }) onLowBattery?.invoke(level)
             lastLevel = level
         }
     }

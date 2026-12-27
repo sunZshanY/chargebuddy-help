@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 820" fill="none">
+ <defs>
+  <linearGradient id="ground" x2="1" y2="1">
+   <stop stop-color="#eaf5ef"/><stop offset="1" stop-color="#e6efe9"/>
+  </linearGradient>
+  <linearGradient id="park" x2=".4" y2="1">
+   <stop stop-color="#b9edcc"/><stop offset="1" stop-color="#cdf1d3"/>
+  </linearGradient>
+  <linearGradient id="water" x2=".4" y2="1">
+   <stop stop-color="#a2e5e6"/><stop offset="1" stop-color="#b1e6f6"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1=".1" x2="1" y2=".65">
+   <stop stop-color="#5af7bf"/><stop offset=".55" stop-color="#0bc991"/><stop offset="1" stop-color="#007c63"/>
+  </linearGradient>
+  <linearGradient id="body" x1=".12" y1=".07" x2=".85" y2=".84">
+   <stop stop-color="#33e4a6"/><stop offset=".46" stop-color="#0cb687"/><stop offset="1" stop-color="#008261"/>
+  </linearGradient>
+  <linearGradient id="shine" x2=".6" y2="1">
+   <stop stop-color="#c1ffdf"/><stop offset=".65" stop-color="#55e7b6" stop-opacity=".1"/>
+  </linearGradient>
+  <linearGradient id="bolt" x1=".34" y1=".24" x2=".9" y2="1">
+   <stop stop-color="white"/><stop offset="1" stop-color="#dcfff4"/>
+  </linearGradient>
+  <radialGradient id="pulse">
+   <stop stop-color="#04c796" stop-opacity=".45"/><stop offset="1" stop-color="#10c78d" stop-opacity=".06"/>
+  </radialGradient>
+  <filter id="soft" x="-80%" y="-150%" width="260%" height="400%"><feGaussianBlur stdDeviation="9"/></filter>
+  <filter id="badgeShadow" x="-60%" y="-60%" width="220%" height="240%"><feDropShadow dx="1" dy="6" stdDeviation="6" flood-color="#165d4d" flood-opacity=".22"/></filter>
+  <g id="block">
+   <rect width="185" height="133" rx="11" fill="url(#ground)"/>
+   <path d="M56 0v133m0-50h129m-68 0V0" stroke="#fff" stroke-width="5"/>
+   <g fill="#d9e9e0">
+    <rect x="10" y="10" width="34" height="55" rx="4"/><rect x="10" y="76" width="34" height="42" rx="4"/>
+    <path d="M69 12h35v18H87v37H69zM130 10h42v58h-18V28h-24z"/>
+    <rect x="68" y="95" width="100" height="23" rx="4"/>
+   </g>
+  </g>
+  <g id="buildings">
+   <rect width="168" height="133" rx="12" fill="#e5efe9"/>
+   <path d="M0 68h168M111 0v68" stroke="#fff" stroke-width="5"/>
+   <g fill="#d6e6dd">
+    <rect x="13" y="12" width="84" height="42" rx="5"/><rect x="125" y="12" width="30" height="42" rx="5"/>
+    <path d="M12 80h70v40H64v-22H12zM94 80h60v40H94z"/>
+   </g>
+  </g>
+  <g id="tree">
+   <circle r="9" cx="2" cy="3" fill="#7fcaa4"/><circle r="9" fill="#98dfb1"/>
+  </g>
+  <g id="garden">
+   <rect width="185" height="133" rx="12" fill="url(#park)"/>
+   <path d="M0 37q100-7 120 96M72 51q50 12 70-51M79 67l-35 66" stroke="#edfae9" stroke-width="6"/>
+   <use xlink:href="#tree" x="26" y="92"/><use xlink:href="#tree" x="42" y="80"/>
+   <use xlink:href="#tree" x="139" y="60"/><use xlink:href="#tree" x="155" y="72"/>
+  </g>
+  <g id="row">
+   <use xlink:href="#block"/><use xlink:href="#buildings" x="205"/>
+   <use xlink:href="#buildings" x="406"/><use xlink:href="#block" x="594"/>
+   <use xlink:href="#block" x="812"/><use xlink:href="#buildings" x="1017"/>
+   <use xlink:href="#block" x="1217"/><use xlink:href="#buildings" x="1422"/>
+  </g>
+  <path id="river" d="M1010 -120C725 194 1027 335 813 519S292 703 450 980"/>
+  <path id="bridge" d="M673 519l163 111M394 673l158 71M790 208l204-48"/>
+  <path id="route" d="M292 556l106-43q18-7 6-20l-47-49q-13-13 6-20l77-29q15-6 27 6l52 50q11 11 27 4l36-14"/>
+  <path id="zap" d="M8-58c3-5 10-3 9 3L6-12h32q9 0 4 8L-9 58c-4 4-11 2-9-5l12-41h-33q-8 0-3-8Z"/>
+  <g id="badge" filter="url(#badgeShadow)">
+   <path d="M-9 24L0 36 9 24" fill="#fff"/><circle r="27" fill="white"/>
+   <use xlink:href="#zap" transform="scale(.27)" fill="#08ae80"/>
+  </g>
+  <path id="drop" d="M0 0c-17 0-117-125-117-203a117 117 0 1 1 234 0C117-124 18 0 0 0Z"/>
+ </defs>
+ <path fill="#fff" d="M0 0h960v820H0z"/>
+ <g transform="matrix(.94 -.36 .68 .69 -660 167)">
+  <use xlink:href="#row" y="0"/><use xlink:href="#row" y="153"/><use xlink:href="#row" y="323"/>
+  <use xlink:href="#row" y="476"/><use xlink:href="#row" y="646"/><use xlink:href="#row" y="799"/>
+  <use xlink:href="#row" y="969"/><use xlink:href="#row" y="1122"/><use xlink:href="#row" y="1292"/>
+  <use xlink:href="#garden" x="812" y="153"/><use xlink:href="#garden" x="1217" y="476"/>
+  <use xlink:href="#garden" x="594" y="476"/><use xlink:href="#garden" x="812" y="799"/>
+  <use xlink:href="#garden" x="406" y="969"/><use xlink:href="#garden" x="594" y="1122"/>
+  <path d="M0 305H1500M0 628H1500M0 950H1500M390 0v1330M796 0v1380M1200 0v1380" stroke="#e4efe9" stroke-width="5"/>
+  <path d="M1200 321h200q7 0 7 9v120q0 6-7 6h-200z" fill="#c5ebd3"/>
+ </g>
+ <use xlink:href="#river" stroke="#fff" stroke-width="131"/>
+ <use xlink:href="#river" stroke="#bdecd8" stroke-width="116"/>
+ <use xlink:href="#river" stroke="url(#water)" stroke-width="95"/>
+ <use xlink:href="#bridge" stroke="#afd6d5" stroke-width="31"/>
+ <use xlink:href="#bridge" stroke="#fff" stroke-width="26"/>
+ <use xlink:href="#bridge" stroke="#e7f0ea" stroke-width="4"/>
+ <path fill="#e6f8f0" opacity=".19" d="M0 0h960v820H0z"/>
+ <g transform="translate(584 437)">
+  <ellipse rx="244" ry="146" fill="url(#pulse)" stroke="#24ba8a" stroke-opacity=".51" stroke-dasharray="6 8" stroke-width="1.7"/>
+  <ellipse rx="166" ry="98" stroke="#fff" stroke-width="3" stroke-opacity=".85"/>
+  <ellipse rx="105" ry="60" fill="#28d79a" fill-opacity=".24" stroke="#29ba8c" stroke-opacity=".42" stroke-width="2"/>
+ </g>
+ <use xlink:href="#route" stroke="white" stroke-width="11"/>
+ <use xlink:href="#route" stroke="#008d71" stroke-width="6" stroke-linecap="round" stroke-dasharray="7 12"/>
+ <g transform="translate(292 556)" fill="#438bff">
+  <circle r="39" opacity=".16"/><circle r="27" opacity=".21"/>
+  <circle r="16" stroke="white" stroke-width="5" filter="url(#badgeShadow)"/>
+ </g>
+ <use xlink:href="#badge" x="323" y="238"/><use xlink:href="#badge" x="794" y="326"/>
+ <use xlink:href="#badge" x="649" y="657"/>
+ <g transform="translate(584 431)">
+  <ellipse rx="63" ry="15" cy="8" fill="#005641" opacity=".46" filter="url(#soft)"/>
+  <ellipse rx="26" ry="7" cy="7" fill="#00815f" opacity=".54"/>
+  <g transform="translate(0 -7) scale(.86 .89)">
+   <use xlink:href="#drop" transform="translate(8 0)" fill="url(#rim)"/>
+   <use xlink:href="#drop" fill="url(#body)" stroke="url(#shine)" stroke-width="4"/>
+   <circle cy="-204" r="90" stroke="url(#shine)" stroke-width="3" fill="#00986f" fill-opacity=".3"/>
+   <use xlink:href="#zap" transform="translate(2 -198) scale(1.12)" fill="#00644f" opacity=".5"/>
+   <use xlink:href="#zap" transform="translate(0 -203) scale(1.12)" fill="url(#bolt)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+ </g>
+</svg>
